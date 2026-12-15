@@ -30,7 +30,11 @@ In your app settings at [developer.spotify.com/dashboard](https://developer.spot
 2. Save.
 3. Enable the **Web Playback SDK** for this app (in app settings).
 
-For production on your own domain, add an HTTPS URI too, e.g. `https://shuffle.tommyherbert.com/callback`.
+For production, also add:
+
+```
+https://spotify-shuffle.com/callback
+```
 
 ## Run locally
 
@@ -89,8 +93,35 @@ VITE_SPOTIFY_CLIENT_ID=your_client_id_here
 
 Do **not** put your client secret in this project — the web app doesn't need it.
 
+## Deploy the web app
+
+The site is static files only (no Shuffle backend). GitHub Actions builds on push to `main` and publishes to GitHub Pages at **https://spotify-shuffle.com**.
+
+1. In the GitHub repo: **Settings → Secrets and variables → Actions**, add `VITE_SPOTIFY_CLIENT_ID` (same value as in `.env`).
+2. **Settings → Pages**: Source = **GitHub Actions**. Under Custom domain, set `spotify-shuffle.com` and wait for DNS checks (after step 3).
+3. At Freeola DNS for `spotify-shuffle.com`, add GitHub Pages apex records:
+
+   | Type | Name | Value |
+   |------|------|--------|
+   | A | `@` | `185.199.108.153` |
+   | A | `@` | `185.199.109.153` |
+   | A | `@` | `185.199.110.153` |
+   | A | `@` | `185.199.111.153` |
+   | AAAA | `@` | `2606:50c0:8000::153` |
+   | AAAA | `@` | `2606:50c0:8001::153` |
+   | AAAA | `@` | `2606:50c0:8002::153` |
+   | AAAA | `@` | `2606:50c0:8003::153` |
+
+   Optional: `CNAME` `www` → `TommyHerbert.github.io`.
+4. In the [Spotify dashboard](https://developer.spotify.com/dashboard), add redirect URI `https://spotify-shuffle.com/callback` and save.
+5. Push to `main` (or run the **Deploy web to GitHub Pages** workflow). Open https://spotify-shuffle.com and log in.
+
+## Phone away from home Wi‑Fi
+
+The phone app also has no Shuffle backend — it calls Spotify over the network and opens the Spotify app. A **release** install (JS bundled in the APK) is what removes the need for Metro on your home Wi‑Fi; cellular is enough. Dev builds still need `npx expo start` on the same LAN.
+
 ## Next steps
 
-1. Control playback from the phone app via Spotify App Remote (pause, auto-advance without leaving Shuffle)
-2. Deploy the web app to `shuffle.tommyherbert.com` with HTTPS
+1. Ship an Android release build so Shuffle works on walks without Metro
+2. Control playback from the phone app via Spotify App Remote (pause, auto-advance without leaving Shuffle)
 
