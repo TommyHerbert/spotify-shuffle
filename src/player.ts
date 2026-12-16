@@ -4,6 +4,8 @@ import { getSavedToken } from "./spotify";
 export type PlayerStatus = "idle" | "loading" | "ready" | "error";
 
 const END_POLL_MS = 500;
+/** Treat pauses this close to duration as natural end-of-track. */
+const NEAR_END_MS = 2000;
 
 let sdkLoadPromise: Promise<void> | null = null;
 
@@ -81,6 +83,8 @@ export function useSpotifyPlayer(
   const endedTrackIdRef = useRef<string | null>(null);
   const userPausedRef = useRef(false);
   const hasStartedRef = useRef(false);
+  const lastPositionRef = useRef(0);
+  const lastDurationRef = useRef(0);
 
   onTrackEndedRef.current = onTrackEnded;
 
@@ -102,6 +106,14 @@ export function useSpotifyPlayer(
     onTrackEndedRef.current?.();
   }, [stopEndPoll]);
 
+  const looksLikeNaturalEnd = useCallback(
+    (position: number, duration: number) => {
+      if (duration <= 0) return false;
+      return position >= Math.max(0, duration - NEAR_END_MS);
+    },
+    [],
+  );
+
   const startEndPoll = useCallback(
     (player: SpotifyPlayer, trackId: string) => {
       stopEndPoll();
@@ -109,16 +121,29 @@ export function useSpotifyPlayer(
       endedTrackIdRef.current = null;
       userPausedRef.current = false;
       hasStartedRef.current = false;
+      lastPositionRef.current = 0;
+      lastDurationRef.current = 0;
 
       pollRef.current = window.setInterval(() => {
         void player.getCurrentState().then((state) => {
           if (activeTrackIdRef.current !== trackId) return;
 
-          // Single-URI queues often end with null state, or pause with
-          // position reset to 0 — neither looks like "near the end".
+          // Single-URI queues often end with null state. Only auto-advance
+          // when the last known position was near the end — a mid-track
+          // null (device switch / external control) should not shuffle on.
           if (!state) {
-            if (hasStartedRef.current && !userPausedRef.current) {
+            if (
+              hasStartedRef.current &&
+              !userPausedRef.current &&
+              looksLikeNaturalEnd(
+                lastPositionRef.current,
+                lastDurationRef.current,
+              )
+            ) {
               fireTrackEnded();
+            } else if (hasStartedRef.current) {
+              userPausedRef.current = true;
+              setIsPaused(true);
             }
             return;
           }
@@ -127,20 +152,41 @@ export function useSpotifyPlayer(
 
           if (!state.paused) {
             hasStartedRef.current = true;
+            userPausedRef.current = false;
+            lastPositionRef.current = state.position;
+            lastDurationRef.current = state.duration;
             return;
           }
 
           // Paused before we ever heard audio = still loading/transferring.
           if (!hasStartedRef.current) return;
 
-          // Only Pause/Resume sets this; natural end-of-track pauses do not.
+          // Pause from Shuffle's button, or an earlier external pause.
           if (userPausedRef.current) return;
 
-          fireTrackEnded();
+          const endedNow = looksLikeNaturalEnd(state.position, state.duration);
+          // Natural end sometimes resets position to 0 after reaching the end.
+          const endedAfterReset =
+            state.position <= 500 &&
+            looksLikeNaturalEnd(
+              lastPositionRef.current,
+              lastDurationRef.current || state.duration,
+            );
+
+          if (endedNow || endedAfterReset) {
+            fireTrackEnded();
+            return;
+          }
+
+          // Mid-track pause from Spotify.com, another device, OS media keys,
+          // etc. — stay paused and do not pick a new track.
+          userPausedRef.current = true;
+          lastPositionRef.current = state.position;
+          lastDurationRef.current = state.duration;
         });
       }, END_POLL_MS);
     },
-    [fireTrackEnded, stopEndPoll],
+    [fireTrackEnded, looksLikeNaturalEnd, stopEndPoll],
   );
 
   useEffect(() => {
